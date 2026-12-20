@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -48,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -82,7 +85,6 @@ class MainActivity : ComponentActivity() {
 
     private val hasNotifPerm = mutableStateOf(false)
     private val batteryExempt = mutableStateOf(false)
-    private val glyphDebugEnabled = mutableStateOf<Boolean?>(null)
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var glyphController: GlyphController
 
@@ -118,7 +120,6 @@ class MainActivity : ComponentActivity() {
                     battery = battery,
                     hasNotifPermission = hasNotifPerm.value,
                     isBatteryExempt = batteryExempt.value,
-                    glyphDebugEnabled = glyphDebugEnabled.value,
                     bgStartError = bgError,
                     preview = {
                         GlyphPhone2aPreview(
@@ -131,7 +132,6 @@ class MainActivity : ComponentActivity() {
                     onSetEnabled = ::setIndicatorEnabled,
                     onUpdateSettings = settingsRepo::update,
                     onPreviewCurrent = { playPreview(settings, battery) },
-                    onPreviewFull = { playFullPreview(settings) },
                     onRequestNotifPermission = {
                         notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     },
@@ -178,17 +178,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun playFullPreview(settings: GlyphSettings) {
-        glyphController.playBatteryBar(
-            pct = 100,
-            settings = settings,
-            maxBrightness = GlyphFrameRenderer.pctToBrightness(settings.dayBrightnessPct),
-            isFastCharging = false,
-            isComplete = true,
-            label = "Simulación 100%",
-        )
-    }
-
     private fun refreshSystemFlags() {
         hasNotifPerm.value = ContextCompat.checkSelfPermission(
             this,
@@ -196,18 +185,6 @@ class MainActivity : ComponentActivity() {
         ) == PackageManager.PERMISSION_GRANTED
         batteryExempt.value = getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(packageName)
-        glyphDebugEnabled.value = readGlyphDebugEnabled()
-    }
-
-    /** Nothing's debug switch, required while the manifest uses NothingKey="test". Null if unreadable. */
-    private fun readGlyphDebugEnabled(): Boolean? = try {
-        Settings.Global.getString(contentResolver, GLYPH_DEBUG_SETTING)?.let { it == "1" } ?: false
-    } catch (_: SecurityException) {
-        null
-    }
-
-    companion object {
-        private const val GLYPH_DEBUG_SETTING = "nt_glyph_interface_debug_enable"
     }
 }
 
@@ -246,13 +223,11 @@ private fun GlyphControlScreen(
     battery: BatterySnapshot,
     hasNotifPermission: Boolean,
     isBatteryExempt: Boolean,
-    glyphDebugEnabled: Boolean?,
     bgStartError: String?,
     preview: @Composable () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onUpdateSettings: ((GlyphSettings) -> GlyphSettings) -> Unit,
     onPreviewCurrent: () -> Unit,
-    onPreviewFull: () -> Unit,
     onRequestNotifPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
 ) {
@@ -271,35 +246,19 @@ private fun GlyphControlScreen(
                 fontWeight = FontWeight.Bold,
             )
 
-            // 1. The one switch that matters.
+            // 1. The one switch that matters (whole row is tappable).
             SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Indicador de carga", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = indicatorSummary(settings.enabled, status.isServiceRunning, battery),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = settings.enabled, onCheckedChange = onSetEnabled)
-                }
+                SettingSwitch(
+                    label = "Indicador de carga",
+                    summary = indicatorSummary(settings.enabled, status.isServiceRunning, battery),
+                    checked = settings.enabled,
+                    onCheckedChange = onSetEnabled,
+                    labelStyle = MaterialTheme.typography.titleMedium,
+                )
             }
 
             // 2. Problems, only when there are any.
-            val problems = buildList {
-                if (glyphDebugEnabled == false && !status.isRegistered) {
-                    add(
-                        "Modo depuración Glyph desactivado: los LEDs no se encenderán (solo simulación). " +
-                            "Actívalo con: adb shell settings put global nt_glyph_interface_debug_enable 1",
-                    )
-                }
-                bgStartError?.let { add(it) }
-                status.lastError?.takeIf { glyphDebugEnabled != false }?.let { add(it) }
-            }
+            val problems = listOfNotNull(bgStartError, status.lastError)
             if (problems.isNotEmpty() || !hasNotifPermission) {
                 SectionCard {
                     problems.forEach {
@@ -307,42 +266,26 @@ private fun GlyphControlScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                     }
                     if (!hasNotifPermission) {
-                        Text(
-                            "Sin permiso de notificaciones no verás el aviso del servicio (funciona igual).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Hint("Sin permiso de notificaciones no verás el aviso del servicio (funciona igual).")
                         OutlinedButton(onClick = onRequestNotifPermission) { Text("Permitir notificaciones") }
                     }
                 }
             }
 
-            // 3. Live preview + quick tests.
+            // 3. Live preview + one test button.
             preview()
             Text(
                 text = status.activeLabel ?: "${battery.pct}% · ${batteryLabel(battery)}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(onClick = onPreviewCurrent, modifier = Modifier.weight(1f)) {
-                    Text("Probar ${battery.pct}%")
-                }
-                OutlinedButton(onClick = onPreviewFull, modifier = Modifier.weight(1f)) {
-                    Text("Simular 100%")
-                }
+            Button(onClick = onPreviewCurrent, modifier = Modifier.fillMaxWidth()) {
+                Text("Probar en los LEDs (${battery.pct}%)")
             }
 
             // 4. Settings, grouped by what they change.
             SectionCard(title = "Cuándo se enciende") {
-                Text(
-                    "Siempre al conectar el cargador. Además:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Hint("Siempre al conectar el cargador. Además, mientras carga:")
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("Cada vez que suba", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,16 +297,12 @@ private fun GlyphControlScreen(
                         )
                     }
                 }
-                SettingSwitch("Al llegar a 100% / límite de carga", settings.notifyOnComplete) { v ->
+                SettingSwitch("Al llegar a 100% / límite de carga", checked = settings.notifyOnComplete) { v ->
                     onUpdateSettings { it.copy(notifyOnComplete = v) }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("Al dejarlo boca abajo", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    "Nothing OS ya enciende sus Glyphs al girarlo; elige si la batería va antes, después o no se muestra.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Hint("Nothing OS ya enciende sus Glyphs al girarlo: elige si la batería va antes, después o no se muestra.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlipPeekMode.entries.forEach { mode ->
                         FilterChip(
@@ -373,8 +312,11 @@ private fun GlyphControlScreen(
                         )
                     }
                 }
+            }
+
+            SectionCard(title = "Gestos") {
+                Hint("Con el cargador puesto, la pantalla apagada y el móvil boca abajo.")
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Gesto boca abajo (pantalla apagada)", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TriggerMode.entries.forEach { mode ->
                         FilterChip(
@@ -398,34 +340,38 @@ private fun GlyphControlScreen(
 
             SectionCard(title = "Aspecto") {
                 SettingSlider(
-                    label = "Brillo: ${settings.dayBrightnessPct}%",
-                    value = settings.dayBrightnessPct.toFloat(),
-                    range = 10f..100f,
-                ) { v -> onUpdateSettings { it.copy(dayBrightnessPct = v.roundToInt()) } }
+                    label = { "Brillo de día: $it%" },
+                    value = settings.dayBrightnessPct,
+                    range = 10..100,
+                ) { v -> onUpdateSettings { it.copy(dayBrightnessPct = v) } }
                 SettingSlider(
-                    label = "Duración: ${settings.displayDurationSec} s",
-                    value = settings.displayDurationSec.toFloat(),
-                    range = 2f..10f,
-                    steps = 7,
-                ) { v -> onUpdateSettings { it.copy(displayDurationSec = v.roundToInt()) } }
-                SettingSwitch("Barrido de entrada", settings.sweepAnimation) { v ->
+                    label = { "Duración: $it s" },
+                    value = settings.displayDurationSec,
+                    range = 2..10,
+                    stepEvery = 1,
+                ) { v -> onUpdateSettings { it.copy(displayDurationSec = v) } }
+                SettingSwitch("Barrido de entrada", checked = settings.sweepAnimation) { v ->
                     onUpdateSettings { it.copy(sweepAnimation = v) }
                 }
-                SettingSwitch("Punta respirando (más rápida en carga rápida)", settings.pulseTip) { v ->
-                    onUpdateSettings { it.copy(pulseTip = v) }
-                }
+                SettingSwitch(
+                    label = "Punta respirando",
+                    summary = "Late más rápido con carga rápida",
+                    checked = settings.pulseTip,
+                ) { v -> onUpdateSettings { it.copy(pulseTip = v) } }
             }
 
             SectionCard(title = "Modo noche") {
-                SettingSwitch("Bajar brillo de noche o con poca luz", settings.nightModeEnabled) { v ->
-                    onUpdateSettings { it.copy(nightModeEnabled = v) }
-                }
+                SettingSwitch(
+                    label = "Bajar brillo de noche o con poca luz",
+                    summary = "Se usa el menor entre el brillo de día y el nocturno",
+                    checked = settings.nightModeEnabled,
+                ) { v -> onUpdateSettings { it.copy(nightModeEnabled = v) } }
                 if (settings.nightModeEnabled) {
                     SettingSlider(
-                        label = "Brillo nocturno: ${settings.nightBrightnessPct}%",
-                        value = settings.nightBrightnessPct.toFloat(),
-                        range = 5f..60f,
-                    ) { v -> onUpdateSettings { it.copy(nightBrightnessPct = v.roundToInt()) } }
+                        label = { "Brillo nocturno: $it%" },
+                        value = settings.nightBrightnessPct,
+                        range = 5..60,
+                    ) { v -> onUpdateSettings { it.copy(nightBrightnessPct = v) } }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -498,32 +444,63 @@ private fun DiagLine(text: String) {
 }
 
 @Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Switch row: the whole row (label included) toggles, announced as a switch to TalkBack. */
+@Composable
 private fun SettingSwitch(
     label: String,
+    summary: String? = null,
     checked: Boolean,
+    labelStyle: TextStyle = MaterialTheme.typography.bodyMedium,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = labelStyle)
+            if (summary != null) Hint(summary)
+        }
+        // The row handles the click; the switch only shows the state.
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
+/**
+ * Integer slider: the label follows the finger, but the value is only saved when released,
+ * instead of writing the settings on every pixel of the drag.
+ */
 @Composable
 private fun SettingSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int = 0,
-    onValueChange: (Float) -> Unit,
+    label: (Int) -> String,
+    value: Int,
+    range: IntRange,
+    stepEvery: Int = 0,
+    onValueCommitted: (Int) -> Unit,
 ) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val shown = (dragging ?: value.toFloat()).roundToInt()
+    val steps = if (stepEvery > 0) (range.last - range.first) / stepEvery - 1 else 0
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(text = label, style = MaterialTheme.typography.bodySmall)
-        Slider(value = value, onValueChange = onValueChange, valueRange = range, steps = steps)
+        Text(text = label(shown), style = MaterialTheme.typography.bodySmall)
+        Slider(
+            value = dragging ?: value.toFloat(),
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { onValueCommitted(it.roundToInt()) }
+                dragging = null
+            },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = steps,
+        )
     }
 }
 
