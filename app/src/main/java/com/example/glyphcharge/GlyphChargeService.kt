@@ -22,10 +22,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.example.glyphcharge.battery.BatteryEventTracker
 import com.example.glyphcharge.battery.BatteryReader
 import com.example.glyphcharge.battery.BatterySnapshot
-import com.example.glyphcharge.battery.BatteryTrigger
+import com.example.glyphcharge.battery.ChargeCompleteTracker
 import com.example.glyphcharge.data.SettingsRepository
 import com.example.glyphcharge.glyph.GlyphController
 import com.example.glyphcharge.glyph.GlyphFrameRenderer
@@ -64,7 +63,7 @@ class GlyphChargeService : Service(), SensorEventListener {
     private var accelActive = false
     private var lightActive = false
 
-    private val batteryTracker = BatteryEventTracker()
+    private val completeTracker = ChargeCompleteTracker()
     private val motionMachine = MotionTriggerStateMachine()
     private val lightTracker = AmbientLightTracker()
 
@@ -106,7 +105,7 @@ class GlyphChargeService : Service(), SensorEventListener {
         started = true
 
         isPlugged = snapshot?.isPlugged == true
-        snapshot?.let { batteryTracker.seed(it, settingsRepo.settings.value.milestoneStep) }
+        snapshot?.let { completeTracker.seed(it) }
 
         glyphController.setServiceRunning(true)
         glyphController.ensureBound()
@@ -182,7 +181,7 @@ class GlyphChargeService : Service(), SensorEventListener {
             isPlugged = snapshot.isPlugged
             Log.i(TAG, if (isPlugged) "Cargador conectado" else "Cargador desconectado")
             if (isPlugged) {
-                batteryTracker.seed(snapshot, settings.milestoneStep)
+                completeTracker.seed(snapshot)
                 lastExplicitShowMs = SystemClock.elapsedRealtime()
                 // Brief delay lets Nothing OS finish its own plug-in flash before we open a session.
                 showBatteryIndicator(snapshot, delayMs = PLUG_IN_DELAY_MS)
@@ -194,28 +193,20 @@ class GlyphChargeService : Service(), SensorEventListener {
         }
 
         if (!isPlugged) return
-        val trigger = batteryTracker.onUpdate(snapshot, settings.milestoneStep)
+        val justCompleted = completeTracker.onUpdate(snapshot)
+        if (!justCompleted || !settings.notifyOnComplete) return
         if (powerManager.isInteractive) return
+        // Don't step on Nothing's Flip to Glyph animation right after the phone was laid down.
         if (motionMachine.state == FaceDownState.SETTLING_AFTER_FLIP) return
-
-        when (trigger) {
-            BatteryTrigger.COMPLETE -> if (settings.notifyOnComplete) showBatteryIndicator(snapshot)
-            BatteryTrigger.MILESTONE -> showBatteryIndicator(snapshot)
-            BatteryTrigger.NONE -> Unit
-        }
+        showBatteryIndicator(snapshot)
     }
 
-    private fun showBatteryIndicator(
-        snapshot: BatterySnapshot,
-        delayMs: Long = 0L,
-        customPrefix: String? = null,
-        durationMs: Long? = null,
-    ) {
+    private fun showBatteryIndicator(snapshot: BatterySnapshot, delayMs: Long = 0L) {
         val settings = settingsRepo.settings.value
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val brightness = GlyphFrameRenderer.effectiveBrightness(settings, hour, lightTracker.currentLux)
-        val isComplete = snapshot.pct >= 100 || snapshot.isFullOrLimit
-        val label = customPrefix ?: when {
+        val isComplete = snapshot.isComplete
+        val label = when {
             isComplete && snapshot.pct < 100 -> "Límite alcanzado (${snapshot.pct}%)"
             isComplete -> "Carga completa (100%)"
             snapshot.isFastCharging -> "Carga rápida (${snapshot.pct}%)"
@@ -230,7 +221,6 @@ class GlyphChargeService : Service(), SensorEventListener {
             isComplete = isComplete,
             delayMs = delayMs,
             label = label,
-            durationMs = durationMs ?: (settings.displayDurationSec * 1_000L),
         )
     }
 
@@ -243,7 +233,7 @@ class GlyphChargeService : Service(), SensorEventListener {
         setLightActive(active && settings.nightModeEnabled)
     }
 
-    // Gestures need samples while the screen is off, and accelerometer events are not delivered
+    // The nudge needs samples while the screen is off, and accelerometer events are not delivered
     // while the CPU is suspended. Held only while plugged in with the screen off.
     @SuppressLint("WakelockTimeout")
     private fun setAccelActive(enable: Boolean) {
@@ -251,10 +241,10 @@ class GlyphChargeService : Service(), SensorEventListener {
         if (enable && !accelActive) {
             motionMachine.reset()
             sensorWakeLock.acquire()
-            // ~50 Hz so crisp casing taps (15-50 ms) aren't missed.
-            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            // ~16 Hz is plenty for a nudge (>100 ms) and for the face-down check.
+            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
             accelActive = true
-            Log.i(TAG, "Acelerómetro activo (SENSOR_DELAY_GAME) + wake lock")
+            Log.i(TAG, "Acelerómetro activo (SENSOR_DELAY_UI) + wake lock")
         } else if (!enable && accelActive) {
             sensorManager.unregisterListener(this, sensor)
             if (sensorWakeLock.isHeld) sensorWakeLock.release()
@@ -294,10 +284,7 @@ class GlyphChargeService : Service(), SensorEventListener {
             y = event.values[1],
             z = event.values[2],
             nowMs = now,
-            mode = settings.triggerMode,
-            tapThresholdMs2 = settings.nudgeSensitivity.tapThresholdMs2,
             nudgeThresholdMs2 = settings.nudgeSensitivity.nudgeThresholdMs2,
-            flipPeekDelayMs = settings.flipPeek.delayMs,
             isShowing = glyphController.isShowing,
             isPending = glyphController.hasPending,
             lastHideMs = glyphController.lastHideElapsedMs,
@@ -309,16 +296,15 @@ class GlyphChargeService : Service(), SensorEventListener {
         }
         if (motionMachine.lastPeakMs2 != lastReportedPeak) {
             lastReportedPeak = motionMachine.lastPeakMs2
-            glyphController.updateLastTapPeak(lastReportedPeak)
-            Log.i(TAG, "Golpe sobre umbral: %.2f m/s²".format(lastReportedPeak))
+            Log.i(TAG, "Movimiento sobre umbral: %.2f m/s²".format(lastReportedPeak))
         }
-        // At most once a second: the biggest impulse while armed, to tune tap thresholds.
+        // At most once a second: the biggest impulse while armed, to tune the nudge threshold.
         if (now - lastImpulseLogMs >= 1_000L) {
             lastImpulseLogMs = now
             val maxImpulse = motionMachine.takeArmedMaxImpulse()
             if (maxImpulse >= IMPULSE_LOG_MIN_MS2) {
-                Log.i(TAG, "Impulso máx. último segundo: %.2f m/s² (umbral toque %.2f)"
-                    .format(maxImpulse, settings.nudgeSensitivity.tapThresholdMs2))
+                Log.i(TAG, "Impulso máx. último segundo: %.2f m/s² (umbral %.2f)"
+                    .format(maxImpulse, settings.nudgeSensitivity.nudgeThresholdMs2))
             }
         }
         if (action != MotionAction.None) {
@@ -326,16 +312,6 @@ class GlyphChargeService : Service(), SensorEventListener {
         }
         when (action) {
             MotionAction.CancelActive -> glyphController.turnOffNow()
-            MotionAction.TriggerFlipPeek -> {
-                val snapshot = BatteryReader.read(this) ?: return
-                lastExplicitShowMs = now
-                showBatteryIndicator(
-                    snapshot,
-                    customPrefix = "Boca abajo (${snapshot.pct}%)",
-                    durationMs = settings.flipPeek.durationMs,
-                )
-            }
-
             MotionAction.TriggerPeek -> {
                 val snapshot = BatteryReader.read(this) ?: return
                 showBatteryIndicator(snapshot)

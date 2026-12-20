@@ -1,40 +1,35 @@
 package com.example.glyphcharge
 
-import com.example.glyphcharge.glyph.TriggerMode
 import com.example.glyphcharge.sensor.FaceDownState
 import com.example.glyphcharge.sensor.MotionAction
 import com.example.glyphcharge.sensor.MotionTriggerStateMachine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MotionTriggerStateMachineTest {
 
-    private fun armFaceDown(sm: MotionTriggerStateMachine, flipToPeek: Boolean = false): Long {
+    /** ~16 Hz, what SENSOR_DELAY_UI delivers. */
+    private val stepMs = 60L
+    private val threshold = 1.15f
+
+    private fun sample(
+        sm: MotionTriggerStateMachine,
+        t: Long,
+        x: Float = 0f,
+        z: Float = -9.8f,
+        isShowing: Boolean = false,
+        lastHideMs: Long = 0L,
+        lastExplicitShowMs: Long = -1L,
+    ) = sm.onSample(x, 0f, z, t, threshold, isShowing, false, lastHideMs, lastExplicitShowMs)
+
+    /** Lays the phone face down and lets it rest until armed; returns the current time. */
+    private fun armFaceDown(sm: MotionTriggerStateMachine): Long {
         var t = 1_000L
-        sm.onSample(
-            0f, 0f, -9.8f, t,
-            mode = TriggerMode.DOUBLE_TAP,
-            tapThresholdMs2 = 1.35f,
-            nudgeThresholdMs2 = 1.15f,
-            flipPeekDelayMs = if (flipToPeek) 1_000L else null,
-            isShowing = false,
-            isPending = false,
-            lastHideMs = 0L,
-            lastExplicitShowMs = -1L,
-        )
-        repeat(45) {
-            t += 20L
-            sm.onSample(
-                0f, 0f, -9.8f, t,
-                mode = TriggerMode.DOUBLE_TAP,
-                tapThresholdMs2 = 1.35f,
-                nudgeThresholdMs2 = 1.15f,
-                flipPeekDelayMs = if (flipToPeek) 1_000L else null,
-                isShowing = false,
-                isPending = false,
-                lastHideMs = 0L,
-                lastExplicitShowMs = -1L,
-            )
+        sample(sm, t, z = 9.8f) // face up first
+        while (sm.state != FaceDownState.ARMED_WAIT_MOTION && t < 20_000L) {
+            t += stepMs
+            sample(sm, t)
         }
         return t
     }
@@ -42,81 +37,80 @@ class MotionTriggerStateMachineTest {
     @Test
     fun protectsActiveDialOnInitialFaceDownSample() {
         val sm = MotionTriggerStateMachine()
-        val action = sm.onSample(
-            x = 0f, y = 0f, z = -9.6f,
-            nowMs = 3_000L,
-            mode = TriggerMode.DOUBLE_TAP,
-            tapThresholdMs2 = 1.35f,
-            nudgeThresholdMs2 = 1.15f,
-            flipPeekDelayMs = 1_000L,
-            isShowing = true,
-            isPending = false,
-            lastHideMs = 0L,
-            lastExplicitShowMs = 1_000L,
-        )
+        val action = sm.onSample(0f, 0f, -9.6f, 3_000L, threshold, true, false, 0L, 1_000L)
         assertEquals(MotionAction.None, action)
         assertEquals(FaceDownState.SETTLING_AFTER_FLIP, sm.state)
     }
 
     @Test
-    fun triggersFlipToPeekAfterShortSettle() {
+    fun flipClearsTheWayForTheSystemAnimation() {
         val sm = MotionTriggerStateMachine()
+        sample(sm, 0L, z = 9.8f)
         var t = 0L
-        var gotFlipPeek = false
-        repeat(60) {
-            val a = sm.onSample(
-                0f, 0f, -9.8f, t,
-                mode = TriggerMode.DOUBLE_TAP,
-                tapThresholdMs2 = 1.35f,
-                nudgeThresholdMs2 = 1.15f,
-                flipPeekDelayMs = 1_000L,
-                isShowing = false,
-                isPending = false,
-                lastHideMs = 0L,
-                lastExplicitShowMs = -1L,
-            )
-            if (a == MotionAction.TriggerFlipPeek) gotFlipPeek = true
-            t += 20L
+        var action: MotionAction = MotionAction.None
+        while (action == MotionAction.None && t < 1_000L) {
+            t += stepMs
+            action = sample(sm, t)
         }
-        assertEquals(true, gotFlipPeek)
-        assertEquals(FaceDownState.ARMED_WAIT_MOTION, sm.state)
+        assertEquals(MotionAction.CancelActive, action)
+        assertEquals(FaceDownState.SETTLING_AFTER_FLIP, sm.state)
     }
 
     @Test
-    fun doubleTapTriggersPeekWhileSingleTapDoesNot() {
+    fun nudgeIsIgnoredDuringTheFourSecondsAfterTheFlip() {
         val sm = MotionTriggerStateMachine()
-        var t = armFaceDown(sm)
-        assertEquals(FaceDownState.ARMED_WAIT_MOTION, sm.state)
-
-        // First tap
-        t += 100L
-        val first = sm.onSample(0f, 0f, -7.2f, t, TriggerMode.DOUBLE_TAP, 1.35f, 1.15f, null, false, false, 0L, -1L)
-        assertEquals(MotionAction.None, first)
-
-        // Settle back
-        repeat(10) {
-            t += 20L
-            assertEquals(
-                MotionAction.None,
-                sm.onSample(0f, 0f, -9.8f, t, TriggerMode.DOUBLE_TAP, 1.35f, 1.15f, null, false, false, 0L, -1L),
-            )
+        sample(sm, 0L, z = 9.8f)
+        var t = 0L
+        var flipAt = -1L
+        var armedAt = -1L
+        while (t < 6_000L) {
+            t += stepMs
+            val wasSettling = sm.state == FaceDownState.SETTLING_AFTER_FLIP
+            // Nudges every ~half second, also in the middle of Nothing's Flip to Glyph animation.
+            val nudge = t % 480L == 0L && t < 3_500L
+            val a = sample(sm, t, x = if (nudge) 2.5f else 0f)
+            if (flipAt < 0 && sm.state == FaceDownState.SETTLING_AFTER_FLIP) flipAt = t
+            if (wasSettling && sm.state == FaceDownState.ARMED_WAIT_MOTION) armedAt = t
+            assertTrue("no peek while settling (t=$t)", a != MotionAction.TriggerPeek || armedAt >= 0)
         }
-
-        // Second tap (300 ms later) -> triggers peek
-        t += 20L
-        val second = sm.onSample(0f, 0f, -7.2f, t, TriggerMode.DOUBLE_TAP, 1.35f, 1.15f, null, false, false, 0L, -1L)
-        assertEquals(MotionAction.TriggerPeek, second)
+        assertTrue("armed at $armedAt, flip at $flipAt", armedAt - flipAt >= MotionTriggerStateMachine.FLIP_SETTLE_MIN_MS)
     }
 
     @Test
-    fun nudgeModeRespectsCooldown() {
+    fun nudgeTriggersPeekOnceArmedAndRespectsCooldown() {
         val sm = MotionTriggerStateMachine()
         val t = armFaceDown(sm)
-        val blocked = sm.onSample(2.5f, 0f, -9.8f, t + 100L, TriggerMode.NUDGE, 1.35f, 1.15f, null, false, false, t, -1L)
-        assertEquals(MotionAction.None, blocked)
+        assertEquals(FaceDownState.ARMED_WAIT_MOTION, sm.state)
 
-        val peek = sm.onSample(2.5f, 0f, -9.8f, t + 2_000L, TriggerMode.NUDGE, 1.35f, 1.15f, null, false, false, t, -1L)
-        assertEquals(MotionAction.TriggerPeek, peek)
+        assertEquals(MotionAction.None, sample(sm, t + stepMs, x = 2.5f, lastHideMs = t))
+        assertEquals(MotionAction.None, sample(sm, t + 2 * stepMs))
+        assertEquals(MotionAction.TriggerPeek, sample(sm, t + 2_000L, x = 2.5f, lastHideMs = t))
+    }
+
+    @Test
+    fun smallMovementBelowThresholdDoesNothing() {
+        val sm = MotionTriggerStateMachine()
+        var t = armFaceDown(sm)
+        repeat(30) {
+            t += stepMs
+            assertEquals(MotionAction.None, sample(sm, t, x = if (it % 2 == 0) 0.6f else 0f))
+        }
+    }
+
+    @Test
+    fun slowTiltIsNotANudgeAtSixteenHertz() {
+        // Tilting 3 m/s² over 600 ms is gravity moving, not a nudge. With the old fixed alpha
+        // (0.85 per sample) the filter would lag ~3x more at 16 Hz and report ~2 m/s² here.
+        val sm = MotionTriggerStateMachine()
+        var t = armFaceDown(sm)
+        val start = t
+        var maxImpulse = 0f
+        while (t < start + 600L) {
+            t += stepMs
+            assertEquals(MotionAction.None, sample(sm, t, x = 3f * (t - start) / 600f))
+            maxImpulse = maxOf(maxImpulse, sm.takeArmedMaxImpulse())
+        }
+        assertTrue("slow tilt reported $maxImpulse m/s²", maxImpulse < threshold)
     }
 
     @Test
@@ -125,55 +119,11 @@ class MotionTriggerStateMachineTest {
         var t = armFaceDown(sm)
         var lastAction: MotionAction = MotionAction.None
         repeat(20) {
-            t += 20L
-            val a = sm.onSample(0f, 0f, 9.8f, t, TriggerMode.DOUBLE_TAP, 1.35f, 1.15f, null, true, false, 0L, -1L)
+            t += stepMs
+            val a = sample(sm, t, z = 9.8f, isShowing = true)
             if (a != MotionAction.None) lastAction = a
         }
         assertEquals(MotionAction.CancelActive, lastAction)
         assertEquals(FaceDownState.NOT_FACE_DOWN, sm.state)
-    }
-
-    private fun faceDownSample(sm: MotionTriggerStateMachine, t: Long, delay: Long?, z: Float = -9.8f) =
-        sm.onSample(0f, 0f, z, t, TriggerMode.DOUBLE_TAP, 1.35f, 1.15f, delay, false, false, 0L, -1L)
-
-    @Test
-    fun beforeSystemShowsImmediatelyOnFlip() {
-        val sm = MotionTriggerStateMachine()
-        assertEquals(MotionAction.None, faceDownSample(sm, 0L, 0L, z = 9.8f)) // face up first
-        var t = 0L
-        var action: MotionAction = MotionAction.None
-        while (action == MotionAction.None && t < 1_000L) {
-            t += 20L
-            action = faceDownSample(sm, t, 0L)
-        }
-        assertEquals(MotionAction.TriggerFlipPeek, action)
-        assert(t < 300L) { "flip peek should fire as soon as face down is detected, got ${t}ms" }
-    }
-
-    @Test
-    fun afterSystemWaitsForDelay() {
-        val sm = MotionTriggerStateMachine()
-        faceDownSample(sm, 0L, 3_000L, z = 9.8f)
-        var t = 0L
-        var firedAt = -1L
-        while (t < 5_000L) {
-            t += 20L
-            if (faceDownSample(sm, t, 3_000L) == MotionAction.TriggerFlipPeek) {
-                firedAt = t
-                break
-            }
-        }
-        assert(firedAt in 3_000L..3_400L) { "expected ~3 s after flip, got ${firedAt}ms" }
-    }
-
-    @Test
-    fun offNeverShowsOnFlip() {
-        val sm = MotionTriggerStateMachine()
-        faceDownSample(sm, 0L, null, z = 9.8f)
-        var t = 0L
-        while (t < 5_000L) {
-            t += 20L
-            assert(faceDownSample(sm, t, null) != MotionAction.TriggerFlipPeek)
-        }
     }
 }

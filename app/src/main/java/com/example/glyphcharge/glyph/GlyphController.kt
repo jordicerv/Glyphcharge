@@ -17,13 +17,10 @@ import kotlinx.coroutines.flow.update
 
 /** Slow-changing state for the UI. Animation frames live apart in [GlyphController.frame]. */
 data class GlyphUiStatus(
-    val isBound: Boolean = false,
-    val isRegistered: Boolean = false,
     val isShowing: Boolean = false,
     val isServiceRunning: Boolean = false,
     val activeLabel: String? = null,
     val lastError: String? = null,
-    val lastTapPeakMs2: Float = 0f,
 )
 
 /**
@@ -40,8 +37,6 @@ class GlyphController private constructor(private val appContext: Context) {
         val durationMs: Long,
         val isFastCharging: Boolean,
         val isComplete: Boolean,
-        val sweep: Boolean,
-        val pulseTip: Boolean,
         val label: String,
     )
 
@@ -107,7 +102,6 @@ class GlyphController private constructor(private val appContext: Context) {
                 serviceRegistered = false
                 sessionOpen = false
                 markHiddenLocked()
-                _status.update { it.copy(isBound = false, isRegistered = false) }
             }
         }
     }
@@ -134,10 +128,6 @@ class GlyphController private constructor(private val appContext: Context) {
         _status.update { it.copy(isServiceRunning = running) }
     }
 
-    fun updateLastTapPeak(peakMs2: Float) {
-        _status.update { it.copy(lastTapPeakMs2 = peakMs2) }
-    }
-
     fun playBatteryBar(
         pct: Int,
         settings: GlyphSettings,
@@ -154,8 +144,6 @@ class GlyphController private constructor(private val appContext: Context) {
             durationMs = durationMs.coerceAtLeast(MIN_DURATION_MS),
             isFastCharging = isFastCharging,
             isComplete = isComplete,
-            sweep = settings.sweepAnimation && !isComplete,
-            pulseTip = settings.pulseTip,
             label = label,
         )
         val run = Runnable {
@@ -213,13 +201,7 @@ class GlyphController private constructor(private val appContext: Context) {
         }
         Log.i(TAG, "register(DEVICE_23111)=$ok")
         serviceRegistered = ok
-        _status.update {
-            it.copy(
-                isBound = true,
-                isRegistered = ok,
-                lastError = if (ok) null else REGISTER_FAILED_MSG,
-            )
-        }
+        _status.update { it.copy(lastError = if (ok) null else REGISTER_FAILED_MSG) }
         return ok
     }
 
@@ -239,7 +221,6 @@ class GlyphController private constructor(private val appContext: Context) {
         initCalled = false
         serviceConnected = false
         serviceRegistered = false
-        _status.update { it.copy(isBound = false, isRegistered = false) }
     }
 
     private fun startBatteryAnimation(req: BatteryRequest, allowRetry: Boolean) {
@@ -286,7 +267,8 @@ class GlyphController private constructor(private val appContext: Context) {
     /**
      * Frame loop shared by the real LEDs and the on-screen simulator, in two phases:
      *
-     * 1. Show (0 … durationMs): the entry sweep fills the C arc up to the level, then it holds.
+     * 1. Show (0 … durationMs): the entry sweep fills the C arc up to the level, then it holds
+     *    (no sweep when complete: the whole bar breathes instead). The tip always breathes.
      * 2. Exit (durationMs … + exitMs): the level retracts from the top down to C_1 with the same
      *    speed curve as the entry sweep. As soon as no whole segment is left, the LEDs are zeroed
      *    and the session is closed: the ease-out tail would otherwise keep a dim C_1 lit for a
@@ -299,9 +281,8 @@ class GlyphController private constructor(private val appContext: Context) {
      */
     private fun runFrames(req: BatteryRequest, gen: Long, sendToHardware: ((IntArray) -> Unit)?) {
         val startMs = SystemClock.elapsedRealtime()
-        val sweepMs = if (req.sweep) SWEEP_DURATION_MS.coerceAtMost(req.durationMs / 2) else 0L
         val exitMs = SWEEP_DURATION_MS.coerceAtMost(req.durationMs / 2)
-        val animatePulse = req.pulseTip || req.isFastCharging || req.isComplete
+        val sweepMs = if (req.isComplete) 0L else exitMs
 
         fun finish() {
             if (sendToHardware != null) {
@@ -335,12 +316,7 @@ class GlyphController private constructor(private val appContext: Context) {
                 pct = shownPct,
                 maxBrightness = req.maxBrightness,
                 isComplete = req.isComplete,
-                pulseFactor = if (animatePulse) {
-                    GlyphFrameRenderer.computePulseFactor(elapsed, if (req.isFastCharging) 900L else 1_400L)
-                } else {
-                    1f
-                },
-                pulseTip = req.pulseTip,
+                pulseFactor = GlyphFrameRenderer.computePulseFactor(elapsed, if (req.isFastCharging) 900L else 1_400L),
             )
 
             if (sendToHardware != null) {

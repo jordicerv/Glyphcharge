@@ -3,10 +3,8 @@ package com.example.glyphcharge.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import com.example.glyphcharge.glyph.FlipPeekMode
 import com.example.glyphcharge.glyph.GlyphSettings
 import com.example.glyphcharge.glyph.NudgeSensitivity
-import com.example.glyphcharge.glyph.TriggerMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +13,11 @@ class SettingsRepository private constructor(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        // Settings that no longer exist: drop them so nothing stale lingers in the prefs file.
+        if (OBSOLETE_KEYS.any(prefs::contains)) prefs.edit { OBSOLETE_KEYS.forEach(::remove) }
+    }
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<GlyphSettings> = _settings.asStateFlow()
@@ -39,13 +42,6 @@ class SettingsRepository private constructor(context: Context) {
         val sensitivityName = prefs.getString(KEY_SENSITIVITY, NudgeSensitivity.MEDIUM.name)
         val sensitivity = NudgeSensitivity.entries.firstOrNull { it.name == sensitivityName }
             ?: NudgeSensitivity.MEDIUM
-        val modeName = prefs.getString(KEY_TRIGGER_MODE, TriggerMode.DOUBLE_TAP.name)
-        val mode = TriggerMode.entries.firstOrNull { it.name == modeName }
-            ?: TriggerMode.DOUBLE_TAP
-        // Older versions stored a plain on/off switch; "on" meant "after the system animation".
-        val flipPeek = prefs.getString(KEY_FLIP_PEEK_MODE, null)
-            ?.let { name -> FlipPeekMode.entries.firstOrNull { it.name == name } }
-            ?: if (prefs.getBoolean(KEY_FLIP_TO_PEEK_LEGACY, true)) FlipPeekMode.AFTER_SYSTEM else FlipPeekMode.OFF
         return GlyphSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, true),
             dayBrightnessPct = prefs.getInt(KEY_DAY_BRIGHTNESS, 75),
@@ -54,12 +50,7 @@ class SettingsRepository private constructor(context: Context) {
             nightStartHour = prefs.getInt(KEY_NIGHT_START, 23),
             nightEndHour = prefs.getInt(KEY_NIGHT_END, 7),
             displayDurationSec = prefs.getInt(KEY_DURATION_SEC, 4),
-            milestoneStep = prefs.getInt(KEY_MILESTONE_STEP, 10),
-            triggerMode = mode,
-            flipPeek = flipPeek,
             nudgeSensitivity = sensitivity,
-            sweepAnimation = prefs.getBoolean(KEY_SWEEP, true),
-            pulseTip = prefs.getBoolean(KEY_PULSE_TIP, true),
             notifyOnComplete = prefs.getBoolean(KEY_NOTIFY_COMPLETE, true),
         ).clamped()
     }
@@ -73,14 +64,7 @@ class SettingsRepository private constructor(context: Context) {
             putInt(KEY_NIGHT_START, s.nightStartHour)
             putInt(KEY_NIGHT_END, s.nightEndHour)
             putInt(KEY_DURATION_SEC, s.displayDurationSec)
-            putInt(KEY_MILESTONE_STEP, s.milestoneStep)
-            putString(KEY_TRIGGER_MODE, s.triggerMode.name)
-            putString(KEY_FLIP_PEEK_MODE, s.flipPeek.name)
-            remove(KEY_FLIP_TO_PEEK_LEGACY)
             putString(KEY_SENSITIVITY, s.nudgeSensitivity.name)
-            putBoolean(KEY_SWEEP, s.sweepAnimation)
-            putBoolean(KEY_PULSE_TIP, s.pulseTip)
-            remove(KEY_FAST_ACCENT_LEGACY)
             putBoolean(KEY_NOTIFY_COMPLETE, s.notifyOnComplete)
         }
     }
@@ -94,16 +78,14 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_NIGHT_START = "night_start"
         private const val KEY_NIGHT_END = "night_end"
         private const val KEY_DURATION_SEC = "duration_sec"
-        private const val KEY_MILESTONE_STEP = "milestone_step"
-        private const val KEY_TRIGGER_MODE = "trigger_mode"
-        private const val KEY_FLIP_TO_PEEK_LEGACY = "flip_to_peek"
-        private const val KEY_FLIP_PEEK_MODE = "flip_peek_mode"
         private const val KEY_SENSITIVITY = "sensitivity"
-        private const val KEY_SWEEP = "sweep"
-        private const val KEY_PULSE_TIP = "pulse_tip"
-        private const val KEY_FAST_ACCENT_LEGACY = "fast_accent"
         private const val KEY_NOTIFY_COMPLETE = "notify_complete"
         private const val KEY_BG_START_ERROR = "bg_start_error"
+
+        private val OBSOLETE_KEYS = listOf(
+            "milestone_step", "trigger_mode", "flip_to_peek",
+            "flip_peek_mode", "sweep", "pulse_tip", "fast_accent",
+        )
 
         @Volatile
         private var instance: SettingsRepository? = null

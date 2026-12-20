@@ -30,7 +30,7 @@ class GlyphQuickTileService : TileService() {
             settings = settings,
             maxBrightness = GlyphFrameRenderer.effectiveBrightness(settings, hour),
             isFastCharging = snapshot.isFastCharging,
-            isComplete = snapshot.pct >= 100 || snapshot.isFullOrLimit,
+            isComplete = snapshot.isComplete,
             label = "Acceso rápido (${snapshot.pct}%)",
         )
         updateTile(snapshot)

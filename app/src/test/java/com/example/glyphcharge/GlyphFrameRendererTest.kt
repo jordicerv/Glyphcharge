@@ -34,7 +34,7 @@ class GlyphFrameRendererTest {
         val f99 = GlyphFrameRenderer.computeBatteryFrame(
             pct = 99,
             maxBrightness = GlyphHardware.MAX_BRIGHTNESS,
-            pulseTip = false,
+            pulseFactor = 1f,
         )
         val f100 = GlyphFrameRenderer.computeBatteryFrame(
             pct = 100,

@@ -11,14 +11,14 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
 
 - **On plug-in:** the bar fills up to the current level, holds, then retracts at the same speed
   and turns off.
-- **While charging:** shows again every 5 / 10 / 20 % (configurable) and when reaching 100 % or the
-  charge limit. Complete shows as the whole bar breathing; fast charging as a faster-breathing tip.
-- **Face down, screen off:** double tap the back, or nudge the phone, to see the level.
-- **Flip to peek:** show the level when the phone is laid face down, either *before* or *after*
-  Nothing's own Flip to Glyph animation, or never.
-- **Night mode:** lower brightness by schedule or in a dark room. The light reading taken before
-  the flip is kept, because face down the front sensor reads ~0 lux.
-- Brightness, display time, entry sweep and breathing tip settings, a live on-screen preview,
+- **Nudge:** while charging face down with the screen off, move the phone slightly on the table
+  to see the level (low / medium / high sensitivity). Gestures stay off for 4 s after the phone is
+  laid down, so they never overlap Nothing's own Flip to Glyph animation.
+- **100 % / charge limit** (optional): shows once when charging completes. Complete shows as the
+  whole bar breathing; while charging the tip breathes, faster with fast charging.
+- **Night mode** (optional): lower brightness during a chosen schedule (23:00–07:00 by default) or in a dark room. The light
+  reading taken before the flip is kept, because face down the front sensor reads ~0 lux.
+- Day brightness and display time settings, a live on-screen preview with a test button,
   a Quick Settings tile, and notification actions (*Mostrar* / *Desactivar*).
 - Restarts by itself after a reboot or an app update.
 
@@ -29,8 +29,8 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
   service (`specialUse`) while the indicator is enabled, and detects plug/unplug from
   `ACTION_BATTERY_CHANGED` with a receiver registered at runtime. When not charging, its only cost
   is the ongoing notification.
-- Accelerometer events are not delivered while the CPU is suspended. The gestures therefore use the
-  accelerometer and a partial wake lock **only while charging with the screen off**; both are
+- Accelerometer events are not delivered while the CPU is suspended. The nudge therefore uses the
+  accelerometer (at `SENSOR_DELAY_UI`, ~16 Hz) and a partial wake lock **only while charging with the screen off**; both are
   released when unplugged or when the screen turns on.
 - Each LED animation also holds a short, time-limited wake lock, so the LEDs never freeze on.
 
@@ -38,7 +38,7 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
 
 - Nothing Phone (2a) with Android 14 or newer (`minSdk` 34).
 - **Battery set to "Unrestricted"** (recommended), so the system does not stop the service. The
-  app shows a button for this under *Diagnóstico* while restrictions are active.
+  app shows a warning with a button for this while restrictions are active.
 - **Glyph SDK key.** The project uses Nothing's public test key `test` by default:
   - On the Phone (2a) this was tested on (Android 17), `test` registers and lights the LEDs
     without Glyph debug mode.

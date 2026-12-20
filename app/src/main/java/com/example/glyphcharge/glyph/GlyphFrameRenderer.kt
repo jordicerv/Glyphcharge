@@ -73,7 +73,7 @@ object GlyphFrameRenderer {
      * never touched: they stay free for Nothing OS and other apps.
      *
      * - Charging: filled segments at full brightness, the partial tip breathes with [pulseFactor]
-     *   (the controller makes it breathe faster while fast charging).
+     *   (the controller makes it breathe faster while fast charging). At 0% only C_1 breathes.
      * - Complete (100% or charge limit reached): the lit part breathes as a whole, no moving tip.
      */
     fun computeBatteryFrame(
@@ -81,7 +81,6 @@ object GlyphFrameRenderer {
         maxBrightness: Int,
         isComplete: Boolean = false,
         pulseFactor: Float = 1f,
-        pulseTip: Boolean = true,
     ): IntArray {
         val frame = IntArray(GlyphHardware.CHANNEL_COUNT)
         val peak = maxBrightness.coerceIn(0, GlyphHardware.MAX_BRIGHTNESS)
@@ -92,7 +91,7 @@ object GlyphFrameRenderer {
         val minVisible = min(peak, GlyphHardware.MIN_VISIBLE_BRIGHTNESS)
 
         if (p == 0) {
-            val breath = if (pulseTip) (0.35f + 0.65f * pulse) else 1f
+            val breath = 0.35f + 0.65f * pulse
             frame[GlyphHardware.ARC_START] = (peak * 0.5f * breath).roundToInt().coerceAtLeast(minVisible)
             return frame
         }
@@ -109,7 +108,7 @@ object GlyphFrameRenderer {
 
         if (fractional > 0f && fullSegments < GlyphHardware.ARC_COUNT) {
             val baseTip = (body * fractional).roundToInt().coerceAtLeast(minVisible)
-            val tipValue = if (pulseTip && !isComplete) {
+            val tipValue = if (!isComplete) {
                 (baseTip * (0.5f + 0.5f * pulse)).roundToInt().coerceAtLeast(minVisible)
             } else {
                 baseTip

@@ -31,8 +31,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -57,13 +59,11 @@ import androidx.core.content.ContextCompat
 import com.example.glyphcharge.battery.BatteryReader
 import com.example.glyphcharge.battery.BatterySnapshot
 import com.example.glyphcharge.data.SettingsRepository
-import com.example.glyphcharge.glyph.FlipPeekMode
 import com.example.glyphcharge.glyph.GlyphController
 import com.example.glyphcharge.glyph.GlyphFrameRenderer
 import com.example.glyphcharge.glyph.GlyphSettings
 import com.example.glyphcharge.glyph.GlyphUiStatus
 import com.example.glyphcharge.glyph.NudgeSensitivity
-import com.example.glyphcharge.glyph.TriggerMode
 import com.example.glyphcharge.ui.GlyphPhone2aPreview
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
             settings = settings,
             maxBrightness = GlyphFrameRenderer.effectiveBrightness(settings, hour),
             isFastCharging = battery.isFastCharging,
-            isComplete = battery.pct >= 100 || battery.isFullOrLimit,
+            isComplete = battery.isComplete,
             label = "Prueba (${battery.pct}%)",
         )
     }
@@ -259,7 +259,7 @@ private fun GlyphControlScreen(
 
             // 2. Problems, only when there are any.
             val problems = listOfNotNull(bgStartError, status.lastError)
-            if (problems.isNotEmpty() || !hasNotifPermission) {
+            if (problems.isNotEmpty() || !hasNotifPermission || !isBatteryExempt) {
                 SectionCard {
                     problems.forEach {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
@@ -268,6 +268,10 @@ private fun GlyphControlScreen(
                     if (!hasNotifPermission) {
                         Hint("Sin permiso de notificaciones no verás el aviso del servicio (funciona igual).")
                         OutlinedButton(onClick = onRequestNotifPermission) { Text("Permitir notificaciones") }
+                    }
+                    if (!isBatteryExempt) {
+                        Hint("Con la batería restringida, Android puede detener el indicador.")
+                        OutlinedButton(onClick = onOpenBatterySettings) { Text("Quitar restricción de batería") }
                     }
                 }
             }
@@ -283,50 +287,11 @@ private fun GlyphControlScreen(
                 Text("Probar en los LEDs (${battery.pct}%)")
             }
 
-            // 4. Settings, grouped by what they change.
-            SectionCard(title = "Cuándo se enciende") {
-                Hint("Siempre al conectar el cargador. Además, mientras carga:")
+            // 4. Settings.
+            SectionCard(title = "Activación") {
+                Hint("Al enchufar o al mover el móvil boca abajo con la pantalla apagada.")
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Cada vez que suba", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Nunca", 5 to "5%", 10 to "10%", 20 to "20%").forEach { (step, label) ->
-                        FilterChip(
-                            selected = settings.milestoneStep == step,
-                            onClick = { onUpdateSettings { it.copy(milestoneStep = step) } },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                SettingSwitch("Al llegar a 100% / límite de carga", checked = settings.notifyOnComplete) { v ->
-                    onUpdateSettings { it.copy(notifyOnComplete = v) }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("Al dejarlo boca abajo", style = MaterialTheme.typography.labelLarge)
-                Hint("Nothing OS ya enciende sus Glyphs al girarlo: elige si la batería va antes, después o no se muestra.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlipPeekMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.flipPeek == mode,
-                            onClick = { onUpdateSettings { it.copy(flipPeek = mode) } },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
-            }
-
-            SectionCard(title = "Gestos") {
-                Hint("Con el cargador puesto, la pantalla apagada y el móvil boca abajo.")
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TriggerMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.triggerMode == mode,
-                            onClick = { onUpdateSettings { it.copy(triggerMode = mode) } },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
-                Text("Sensibilidad", style = MaterialTheme.typography.labelLarge)
+                Text("Sensibilidad del movimiento", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NudgeSensitivity.entries.forEach { level ->
                         FilterChip(
@@ -336,11 +301,18 @@ private fun GlyphControlScreen(
                         )
                     }
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                SettingSwitch(
+                    label = "Avisar al completar",
+                    summary = "Al llegar al 100% o al límite de carga",
+                    checked = settings.notifyOnComplete,
+                ) { v -> onUpdateSettings { it.copy(notifyOnComplete = v) } }
             }
 
-            SectionCard(title = "Aspecto") {
+            SectionCard(title = "LEDs") {
+                // Also used in daylight while night mode is off or the room is bright.
                 SettingSlider(
-                    label = { "Brillo de día: $it%" },
+                    label = { "Brillo normal: $it%" },
                     value = settings.dayBrightnessPct,
                     range = 10..100,
                 ) { v -> onUpdateSettings { it.copy(dayBrightnessPct = v) } }
@@ -350,64 +322,26 @@ private fun GlyphControlScreen(
                     range = 2..10,
                     stepEvery = 1,
                 ) { v -> onUpdateSettings { it.copy(displayDurationSec = v) } }
-                SettingSwitch("Barrido de entrada", checked = settings.sweepAnimation) { v ->
-                    onUpdateSettings { it.copy(sweepAnimation = v) }
-                }
-                SettingSwitch(
-                    label = "Punta respirando",
-                    summary = "Late más rápido con carga rápida",
-                    checked = settings.pulseTip,
-                ) { v -> onUpdateSettings { it.copy(pulseTip = v) } }
             }
 
             SectionCard(title = "Modo noche") {
                 SettingSwitch(
-                    label = "Bajar brillo de noche o con poca luz",
-                    summary = "Se usa el menor entre el brillo de día y el nocturno",
+                    label = "Modo noche",
+                    summary = "Baja el brillo por horario o con poca luz",
                     checked = settings.nightModeEnabled,
                 ) { v -> onUpdateSettings { it.copy(nightModeEnabled = v) } }
+                // Its brightness and schedule only mean something while it is on.
                 if (settings.nightModeEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     SettingSlider(
                         label = { "Brillo nocturno: $it%" },
                         value = settings.nightBrightnessPct,
                         range = 5..60,
                     ) { v -> onUpdateSettings { it.copy(nightBrightnessPct = v) } }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HourStepper("Desde", settings.nightStartHour) { h ->
-                            onUpdateSettings { it.copy(nightStartHour = h) }
-                        }
-                        HourStepper("Hasta", settings.nightEndHour) { h ->
-                            onUpdateSettings { it.copy(nightEndHour = h) }
-                        }
-                    }
-                }
-            }
-
-            // 5. Diagnostics, out of the way.
-            SectionCard(title = "Diagnóstico") {
-                val glyphText = when {
-                    status.isRegistered -> "conectado (23111)"
-                    status.isBound -> "enlazado, sin registrar"
-                    else -> "sin enlazar (simulador)"
-                }
-                DiagLine("Glyph SDK: $glyphText")
-                DiagLine("Servicio: ${if (status.isServiceRunning) "activo" else "detenido"}")
-                DiagLine("${battery.currentMa} mA · ${"%.1f".format(battery.temperatureC)} °C")
-                if (status.lastTapPeakMs2 > 0f) {
-                    val threshold = if (settings.triggerMode == TriggerMode.DOUBLE_TAP) {
-                        settings.nudgeSensitivity.tapThresholdMs2
-                    } else {
-                        settings.nudgeSensitivity.nudgeThresholdMs2
-                    }
-                    DiagLine("Último pico: %.2f m/s² (umbral %.2f)".format(status.lastTapPeakMs2, threshold))
-                }
-                DiagLine("Optimización de batería: ${if (isBatteryExempt) "sin restricciones" else "activa"}")
-                if (!isBatteryExempt) {
-                    OutlinedButton(onClick = onOpenBatterySettings) { Text("Quitar restricción de batería") }
+                    NightScheduleSlider(
+                        startHour = settings.nightStartHour,
+                        endHour = settings.nightEndHour,
+                    ) { start, end -> onUpdateSettings { it.copy(nightStartHour = start, nightEndHour = end) } }
                 }
             }
         }
@@ -436,11 +370,6 @@ private fun SectionCard(title: String? = null, content: @Composable () -> Unit) 
             content()
         }
     }
-}
-
-@Composable
-private fun DiagLine(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -504,21 +433,6 @@ private fun SettingSlider(
     }
 }
 
-@Composable
-private fun HourStepper(
-    label: String,
-    hour: Int,
-    onHourChange: (Int) -> Unit,
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("$label %02d:00".format(hour), style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { onHourChange((hour + 23) % 24) }) { Text("-") }
-            OutlinedButton(onClick = { onHourChange((hour + 1) % 24) }) { Text("+") }
-        }
-    }
-}
-
 private fun batteryLabel(b: BatterySnapshot): String = when {
     !b.isPlugged -> "Sin cable"
     b.pct >= 100 -> "Completa"
@@ -526,3 +440,52 @@ private fun batteryLabel(b: BatterySnapshot): String = when {
     b.isFastCharging -> "Carga rápida"
     else -> "Cargando"
 }
+
+/**
+ * Night schedule as one bar. The axis runs from 12:00 to 12:00 the next day, so a night that
+ * crosses midnight (the usual case) is a single continuous range. Saved when released.
+ */
+@Composable
+private fun NightScheduleSlider(
+    startHour: Int,
+    endHour: Int,
+    onCommitted: (startHour: Int, endHour: Int) -> Unit,
+) {
+    fun toPos(hour: Int) = ((hour - AXIS_START_HOUR + 24) % 24).toFloat()
+    fun toHour(pos: Float) = (AXIS_START_HOUR + pos.roundToInt()) % 24
+
+    val savedStart = toPos(startHour)
+    var savedEnd = toPos(endHour)
+    if (savedEnd <= savedStart) savedEnd = 24f // only for schedules that crossed noon
+    var dragging by remember { mutableStateOf<ClosedFloatingPointRange<Float>?>(null) }
+    val range = dragging ?: (savedStart..savedEnd)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            "Horario: %02d:00 – %02d:00".format(toHour(range.start), toHour(range.endInclusive)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        RangeSlider(
+            value = range,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { r ->
+                    var start = r.start.roundToInt()
+                    var end = r.endInclusive.roundToInt()
+                    // At least one hour, and never the full 24 h (same start and end means off).
+                    if (end - start < 1) if (end < 24) end = start + 1 else start = end - 1
+                    if (end - start > 23) end = start + 23
+                    onCommitted(toHour(start.toFloat()), toHour(end.toFloat()))
+                }
+                dragging = null
+            },
+            valueRange = 0f..24f,
+            steps = 23,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("12:00", "18:00", "00:00", "06:00", "12:00").forEach { Hint(it) }
+        }
+    }
+}
+
+private const val AXIS_START_HOUR = 12

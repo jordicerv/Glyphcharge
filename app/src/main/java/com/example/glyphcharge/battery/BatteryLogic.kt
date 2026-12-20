@@ -9,7 +9,6 @@ data class BatterySnapshot(
     val plugged: Int = 0,
     val status: Int = BatteryManager.BATTERY_STATUS_UNKNOWN,
     val currentUa: Int = 0,
-    val temperatureTenthsC: Int = 0,
 ) {
     val isPlugged: Boolean get() = plugged != 0
     val isCharging: Boolean get() = status == BatteryManager.BATTERY_STATUS_CHARGING
@@ -20,8 +19,7 @@ data class BatterySnapshot(
             )
     val isFastCharging: Boolean
         get() = isPlugged && isCharging && abs(currentUa) >= FAST_CHARGE_CURRENT_UA
-    val temperatureC: Float get() = temperatureTenthsC / 10f
-    val currentMa: Int get() = abs(currentUa) / 1000
+    val isComplete: Boolean get() = pct >= 100 || isFullOrLimit
 
     companion object {
         const val CHARGE_LIMIT_MIN_PCT = 50
@@ -37,52 +35,30 @@ data class BatterySnapshot(
                 plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
                 status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN),
                 currentUa = currentUa,
-                temperatureTenthsC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0),
             )
         }
     }
 }
 
-enum class BatteryTrigger {
-    NONE,
-    MILESTONE,
-    COMPLETE,
-}
-
-class BatteryEventTracker {
-    private var lastPct = -1
-    private var lastMilestone = -1
+/**
+ * Fires once when the battery reaches 100% or the charge limit, and re-arms only after it has
+ * dropped below it again, so a battery hovering at the limit does not flash over and over.
+ */
+class ChargeCompleteTracker {
     private var completionNotified = false
 
-    fun seed(snapshot: BatterySnapshot, milestoneStep: Int) {
-        lastPct = snapshot.pct
-        lastMilestone = if (milestoneStep > 0) snapshot.pct / milestoneStep else -1
-        completionNotified = snapshot.pct >= 100 || snapshot.isFullOrLimit
+    fun seed(snapshot: BatterySnapshot) {
+        completionNotified = snapshot.isComplete
     }
 
-    fun onUpdate(snapshot: BatterySnapshot, milestoneStep: Int): BatteryTrigger {
-        val isComplete = snapshot.pct >= 100 || snapshot.isFullOrLimit
-        val pctChanged = snapshot.pct != lastPct
-        lastPct = snapshot.pct
-
-        if (isComplete) {
-            return if (!completionNotified) {
-                completionNotified = true
-                BatteryTrigger.COMPLETE
-            } else {
-                BatteryTrigger.NONE
-            }
+    /** True exactly once per arrival at 100% / charge limit. */
+    fun onUpdate(snapshot: BatterySnapshot): Boolean {
+        if (!snapshot.isComplete) {
+            completionNotified = false
+            return false
         }
-
-        completionNotified = false
-        if (!pctChanged || milestoneStep <= 0) return BatteryTrigger.NONE
-
-        val milestone = snapshot.pct / milestoneStep
-        return if (milestone > lastMilestone) {
-            lastMilestone = milestone
-            BatteryTrigger.MILESTONE
-        } else {
-            BatteryTrigger.NONE
-        }
+        if (completionNotified) return false
+        completionNotified = true
+        return true
     }
 }

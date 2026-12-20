@@ -1,55 +1,42 @@
 package com.example.glyphcharge
 
 import android.os.BatteryManager
-import com.example.glyphcharge.battery.BatteryEventTracker
 import com.example.glyphcharge.battery.BatterySnapshot
-import com.example.glyphcharge.battery.BatteryTrigger
-import org.junit.Assert.assertEquals
+import com.example.glyphcharge.battery.ChargeCompleteTracker
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BatteryLogicTest {
 
+    private fun snap(pct: Int, status: Int = BatteryManager.BATTERY_STATUS_CHARGING) =
+        BatterySnapshot(pct = pct, plugged = 1, status = status)
+
     @Test
     fun detectsChargeLimitAndCompleteWithoutFlapping() {
-        val tracker = BatteryEventTracker()
-        val start = BatterySnapshot(pct = 78, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING)
-        tracker.seed(start, milestoneStep = 10)
+        val tracker = ChargeCompleteTracker()
+        tracker.seed(snap(78))
 
-        val limitHit = BatterySnapshot(pct = 80, plugged = 1, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        val limitHit = snap(80, BatteryManager.BATTERY_STATUS_NOT_CHARGING)
         assertTrue(limitHit.isFullOrLimit)
-        assertEquals(BatteryTrigger.COMPLETE, tracker.onUpdate(limitHit, 10))
-        assertEquals(BatteryTrigger.NONE, tracker.onUpdate(limitHit, 10))
+        assertTrue(tracker.onUpdate(limitHit))
+        assertFalse(tracker.onUpdate(limitHit))
+    }
+
+    @Test
+    fun completeRearmsOnlyAfterDroppingBelow() {
+        val tracker = ChargeCompleteTracker()
+        tracker.seed(snap(100, BatteryManager.BATTERY_STATUS_FULL)) // plugged in already full
+        assertFalse(tracker.onUpdate(snap(100, BatteryManager.BATTERY_STATUS_FULL)))
+        assertFalse(tracker.onUpdate(snap(99)))
+        assertTrue(tracker.onUpdate(snap(100, BatteryManager.BATTERY_STATUS_FULL)))
     }
 
     @Test
     fun lowPctNotChargingIsNotTreatedAsChargeLimit() {
-        val snap = BatterySnapshot(pct = 20, plugged = 1, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        val snap = snap(20, BatteryManager.BATTERY_STATUS_NOT_CHARGING)
         assertFalse(snap.isFullOrLimit)
-    }
-
-    @Test
-    fun milestonesTriggerOnlyUpward() {
-        val tracker = BatteryEventTracker()
-        tracker.seed(BatterySnapshot(pct = 48, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING), 10)
-
-        assertEquals(
-            BatteryTrigger.NONE,
-            tracker.onUpdate(BatterySnapshot(pct = 49, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING), 10),
-        )
-        assertEquals(
-            BatteryTrigger.MILESTONE,
-            tracker.onUpdate(BatterySnapshot(pct = 50, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING), 10),
-        )
-        assertEquals(
-            BatteryTrigger.NONE,
-            tracker.onUpdate(BatterySnapshot(pct = 49, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING), 10),
-        )
-        assertEquals(
-            BatteryTrigger.NONE,
-            tracker.onUpdate(BatterySnapshot(pct = 50, plugged = 1, status = BatteryManager.BATTERY_STATUS_CHARGING), 10),
-        )
+        assertFalse(snap.isComplete)
     }
 
     @Test
