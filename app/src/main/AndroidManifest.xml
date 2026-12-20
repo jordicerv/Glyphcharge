@@ -27,11 +27,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Glyphcharge">
 
-        <!-- "test" only works while Glyph debug mode is on (expires after 48 h).
-             Replace with the real key from Nothing before distributing. -->
+        <!-- Filled from nothing.key in local.properties (not in git); defaults to "test". -->
         <meta-data
             android:name="NothingKey"
-            android:value="test" />
+            android:value="${nothingKey}" />
 
         <activity
             android:name=".MainActivity"

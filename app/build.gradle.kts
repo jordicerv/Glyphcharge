@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Nothing Glyph SDK key: read from the git-ignored local.properties (nothing.key=...),
+// falling back to Nothing's public test key so the project builds without any secret.
+val nothingKey: String = rootProject.file("local.properties")
+    .takeIf { it.isFile }
+    ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
+    ?.getProperty("nothing.key")
+    ?.takeIf { it.isNotBlank() }
+    ?: "test"
 
 android {
     namespace = "com.example.glyphcharge"
@@ -17,6 +28,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["nothingKey"] = nothingKey
     }
 
     buildTypes {
