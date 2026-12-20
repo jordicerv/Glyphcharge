@@ -10,17 +10,29 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
 ## Features
 
 - **On plug-in:** the bar fills up to the current level, holds, then retracts at the same speed
-  and turns off.
-- **Nudge:** while charging face down with the screen off, move the phone slightly on the table
-  to see the level (low / medium / high sensitivity). Gestures stay off for 4 s after the phone is
-  laid down, so they never overlap Nothing's own Flip to Glyph animation.
-- **100 % / charge limit** (optional): shows once when charging completes. Complete shows as the
-  whole bar breathing; while charging the tip breathes, faster with fast charging.
-- **Night mode** (optional): lower brightness during a chosen schedule (23:00–07:00 by default) or in a dark room. The light
-  reading taken before the flip is kept, because face down the front sensor reads ~0 lux.
-- Day brightness and display time settings, a live on-screen preview with a test button,
-  a Quick Settings tile, and notification actions (*Mostrar* / *Desactivar*).
+  and turns off. While charging the tip breathes, faster with fast charging.
+- **Nudge:** while charging face down with the screen off, move the phone slightly on the table to
+  see the level. The nudge stays off for 4 s after the phone is laid down, so it never overlaps
+  Nothing's own Flip to Glyph animation.
+- **Notify on complete** (optional): shows once on reaching 100 % or the charge limit, with the
+  whole bar breathing.
+- **Night mode** (optional): switches to a lower brightness during a schedule (23:00–07:00 by
+  default) or in a dark room. The light reading taken before the flip is kept, because face down
+  the front sensor reads ~0 lux.
+- A live on-screen preview with a test button, a Quick Settings tile, and notification actions
+  (*Mostrar* / *Desactivar*).
 - Restarts by itself after a reboot or an app update.
+
+The settings screen has one main switch (*Indicador de carga*) and three cards:
+
+| Card | Settings |
+| --- | --- |
+| *Activación* | Nudge sensitivity (*Baja* / *Media* / *Alta*), *Avisar al completar* |
+| *LEDs* | *Brillo normal*, *Duración* (2–10 s) |
+| *Modo noche* | On/off; when on, *Brillo nocturno* and the *Horario* range bar (noon to noon, so a night across midnight is one range) |
+
+A warning card appears only when something needs attention: a service start or Glyph SDK error,
+missing notification permission, or battery restrictions.
 
 ## Why a foreground service and a wake lock
 
@@ -30,8 +42,8 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
   `ACTION_BATTERY_CHANGED` with a receiver registered at runtime. When not charging, its only cost
   is the ongoing notification.
 - Accelerometer events are not delivered while the CPU is suspended. The nudge therefore uses the
-  accelerometer (at `SENSOR_DELAY_UI`, ~16 Hz) and a partial wake lock **only while charging with the screen off**; both are
-  released when unplugged or when the screen turns on.
+  accelerometer (`SENSOR_DELAY_UI`, ~16 Hz) and a partial wake lock **only while charging with the
+  screen off**; both are released when unplugged or when the screen turns on.
 - Each LED animation also holds a short, time-limited wake lock, so the LEDs never freeze on.
 
 ## Requirements
@@ -43,7 +55,8 @@ Built on Nothing's Glyph Developer Kit (`app/libs/glyph-matrix-sdk-2.0.aar`, reg
   - On the Phone (2a) this was tested on (Android 17), `test` registers and lights the LEDs
     without Glyph debug mode.
   - If registration fails (for example on older Nothing OS versions), enable Glyph debug mode.
-    It turns itself off after 48 h. The app shows a warning when it is needed.
+    It turns itself off after 48 h. When registration fails, the app's warning includes this
+    command:
     ```
     adb shell settings put global nt_glyph_interface_debug_enable 1
     ```
